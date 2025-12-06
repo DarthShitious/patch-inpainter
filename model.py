@@ -110,16 +110,19 @@ class ResNetImageFiller(nn.Module):
 
 class ResNetConvImageFiller(nn.Module):
     """
-    ResNet18 backbone + small conv-transpose head with proper
-    ImageNet resize + normalization inside the model.
+    ResNet18 backbone + small conv-transpose head (patch) + location head.
 
-    Input:  [B, 3, 64, 64]  (noisy image)
+    Input:  [B, 3, 64, 64]  (noisy image in [0,1])
     Internally:
         -> resize to 224x224
         -> ImageNet normalize
         -> resnet18 backbone -> [B, 512, 7, 7]
-        -> adaptive pool to 2x2
-        -> conv head -> [B, 3, patch_h, patch_w]
+        -> shared features feed:
+             - patch head via pooled 2x2 conv stack -> [B, 3, ph, pw]
+             - loc head via global pool + MLP -> [B, 2] in [0,1]
+
+    Forward returns:
+        patch_pred, center_pred
     """
 
     def __init__(
@@ -153,7 +156,9 @@ class ResNetConvImageFiller(nn.Module):
             torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1),
         )
 
-        self.input_resize = nn.Upsample(size=(224, 224), mode="bilinear", align_corners=False)
+        self.input_resize = nn.Upsample(
+            size=(224, 224), mode="bilinear", align_corners=False
+        )
 
         # -----------------------------------------
         # Load ResNet
@@ -179,29 +184,43 @@ class ResNetConvImageFiller(nn.Module):
             backbone.layer3,
             backbone.layer4,
         )
-        # Output shape now: [B, 512, 7, 7] for 224x224 input
+        # Output shape: [B, 512, 7, 7] for 224x224 input
 
         if freeze_backbone:
             for p in self.backbone.parameters():
                 p.requires_grad = False
 
-        # Compress spatial size back down to 2x2 for conv head
+        # Shared pool for patch head
         self.spatial_pool = nn.AdaptiveAvgPool2d((2, 2))
 
         # -----------------------------------------
-        # Conv head: 2x2 → 4x4 → 8x8
+        # Patch head: 2x2 → 4x4 → 8x8
         # -----------------------------------------
-        self.head = nn.Sequential(
+        self.patch_head = nn.Sequential(
             nn.ConvTranspose2d(512, 256, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(256),
             nn.ReLU(inplace=True),
-
             nn.ConvTranspose2d(256, c, kernel_size=4, stride=2, padding=1),
+        )
+
+        # -----------------------------------------
+        # Location head: global pooled features -> (y, x) in [0,1]
+        # -----------------------------------------
+        self.loc_pool = nn.AdaptiveAvgPool2d((1, 1))
+        self.loc_head = nn.Sequential(
+            nn.Flatten(),          # [B, 512, 1, 1] -> [B, 512]
+            nn.Linear(512, 128),
+            nn.ReLU(inplace=True),
+            nn.Linear(128, 2),
+            nn.Sigmoid(),          # normalized (y, x) in [0, 1]
         )
 
     def forward(self, x):
         """
         x: [B, 3, 64, 64] in [0, 1]
+        Returns:
+            patch_pred:   [B, 3, 8, 8]
+            center_pred:  [B, 2] in [0,1]
         """
 
         # -------------------------------
@@ -211,14 +230,50 @@ class ResNetConvImageFiller(nn.Module):
         x = (x - self.imagenet_mean) / self.imagenet_std
 
         # -------------------------------
-        # Backbone
+        # Backbone features
         # -------------------------------
         feats = self.backbone(x)                 # [B, 512, 7, 7]
-        feats = self.spatial_pool(feats)         # [B, 512, 2, 2]
 
-        # -------------------------------
-        # Patch prediction
-        # -------------------------------
-        out = self.head(feats)                   # [B, 3, 8, 8]
-        return out
+        # Patch head path
+        feats_patch = self.spatial_pool(feats)   # [B, 512, 2, 2]
+        patch_out = self.patch_head(feats_patch) # [B, 3, 8, 8]
 
+        # Location head path
+        feats_loc = self.loc_pool(feats)         # [B, 512, 1, 1]
+        center_out = self.loc_head(feats_loc)    # [B, 2] in [0,1]
+
+        return patch_out, center_out
+
+
+class PatchCenterRegressor(nn.Module):
+    """
+    Original standalone patch center regressor (unused in main.py now,
+    but kept around in case you want to experiment with it separately).
+    """
+
+    def __init__(self, input_shape=(3, 64, 64)):
+        super(PatchCenterRegressor, self).__init__()
+        c, h, w = input_shape
+
+        self.features = nn.Sequential(
+            nn.Conv2d(c, 32, kernel_size=3, stride=2, padding=1),  # 32x32
+            nn.ReLU(inplace=True),
+            nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),  # 16x16
+            nn.ReLU(inplace=True),
+            nn.Conv2d(64, 128, kernel_size=3, stride=2, padding=1),  # 8x8
+            nn.ReLU(inplace=True),
+            nn.AdaptiveAvgPool2d((1, 1)),  # [B, 128, 1, 1]
+        )
+
+        self.head = nn.Sequential(
+            nn.Flatten(),          # [B, 128]
+            nn.Linear(128, 64),
+            nn.ReLU(inplace=True),
+            nn.Linear(64, 2),
+            nn.Sigmoid(),          # normalized (y, x) in [0, 1]
+        )
+
+    def forward(self, x):
+        x = self.features(x)
+        x = self.head(x)
+        return x

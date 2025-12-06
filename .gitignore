@@ -1,0 +1,102 @@
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.dll
+*.egg-info/
+.eggs/
+build/
+dist/
+pip-wheel-metadata/
+
+# =========================
+# Virtual Environments
+# =========================
+venv/
+.venv/
+env/
+.env/
+conda/
+.mamba/
+.micromamba/
+
+# =========================
+# Jupyter / IPython
+# =========================
+.ipynb_checkpoints/
+.profile_default/
+ipython_config.py
+
+# =========================
+# PyTorch / ML Artifacts
+# =========================
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.trt
+
+# =========================
+# Datasets (IMPORTANT)
+# =========================
+data/
+dataset/
+datasets/
+training_set/
+testing_set/
+train/
+test/
+images/
+samples/
+
+# If your humans dataset lives inside the repo (recommended: DO NOT commit)
+human-and-non-human/
+
+# =========================
+# Generated Outputs
+# =========================
+eval_images/
+runs/
+logs/
+tensorboard/
+wandb/
+wandb_debug.log
+
+# =========================
+# OS / Editor Crap
+# =========================
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+*.code-workspace
+
+# =========================
+# CUDA / Compiled
+# =========================
+*.cuo
+*.ptx
+*.cubin
+
+# =========================
+# Misc
+# =========================
+*.log
+*.tmp
+*.bak
+*.old
+*.orig
+
+# =========================
+# Local config overrides
+# =========================
+config.local.py
+settings.local.py
+.env.local
